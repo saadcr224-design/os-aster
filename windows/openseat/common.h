@@ -108,6 +108,8 @@ extern int g_idleCount;
 BOOL extend_displays(void); /* turn every connected screen into its own desktop area */
 
 void setup_dir(WCHAR *out, size_t chars);
+/* What VISION decided and why, for problem reports (%APPDATA%\\VISION\\vision.log). */
+void vision_log(const char *fmt, ...);
 void setup_file(const WCHAR *name, WCHAR *out, size_t chars);
 void find_hardware(void);
 void add_saved_devices(void);

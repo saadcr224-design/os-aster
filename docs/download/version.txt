@@ -1,4 +1,4 @@
-version=1.1.5
+version=1.1.6
 file=VISION-Setup.exe
-sha256=d01693ee98aa6ec79042684b37e250795bf724414407a313edcb0aba6c959e81
-notes=Updates now come straight from the public project files.
+sha256=d590604c524d10e965f02327c2cf1a738a248edcec3bdb9ddf095e00ab1b65fe
+notes=New Create a problem report button; devices plugged in later are picked up.

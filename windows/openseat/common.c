@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
+#include <stdarg.h>
 
 Screen g_screens[MAX_SCREENS];
 Device g_devices[MAX_DEVICES];
@@ -893,4 +894,27 @@ BOOL seat_problem(int seat, WCHAR *out, size_t chars)
      * windows run, and the devices can be given to it at any time. */
     out[chars - 1] = 0;
     return out[0] != 0;
+}
+
+void vision_log(const char *fmt, ...)
+{
+    WCHAR path[MAX_PATH], old[MAX_PATH];
+    setup_file(L"vision.log", path, MAX_PATH);
+    WIN32_FILE_ATTRIBUTE_DATA d;
+    if (GetFileAttributesExW(path, GetFileExInfoStandard, &d) && d.nFileSizeLow > 256 * 1024) {
+        setup_file(L"vision.old.log", old, MAX_PATH);
+        MoveFileExW(path, old, MOVEFILE_REPLACE_EXISTING); /* keep it small */
+    }
+    FILE *f = _wfopen(path, L"a");
+    if (!f) return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    fprintf(f, "%04u-%02u-%02u %02u:%02u:%02u [%lu] ", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
+            GetCurrentProcessId());
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
 }

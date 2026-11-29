@@ -20,6 +20,8 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #include "update.h"
+#include "version.h"
+#define VISION_VERSION_LOG VISION_VERSION
 #include <stdio.h>
 #include <wchar.h>
 
@@ -187,9 +189,11 @@ static void place(HWND w, int seat)
     if (wh > dh) wh = dh;
     SetWindowPos(w, NULL, dst.left + (dw - ww) / 2, dst.top + (dh - wh) / 2, ww, wh, SWP_NOZORDER | SWP_NOACTIVATE);
     if (maxed) ShowWindow(w, SW_MAXIMIZE);
-    WCHAR cls[64];
+    WCHAR cls[64], title[80];
     GetClassNameW(w, cls, 64);
+    GetWindowTextW(w, title, 80);
     test_log("placed %ls on workplace %d", cls, seat + 1);
+    vision_log("window \"%ls\" (%ls) moved to workplace %d", title, cls, seat + 1);
 }
 
 /* ---- the PC's desktop icons on every workplace's screen -------------------
@@ -471,8 +475,24 @@ static void on_input(HRAWINPUT raw)
     UINT size = sizeof(in);
     if (GetRawInputData(raw, RID_INPUT, &in, &size, sizeof(RAWINPUTHEADER)) == (UINT)-1) return;
     int seat = seat_of_device(in.header.hDevice);
+    if (seat == NOT_USED - 1) {
+        /* A keyboard or mouse VISION does not know yet (plugged in later):
+         * look at the devices again, at most every few seconds. */
+        static DWORD lastLook;
+        if (GetTickCount() - lastLook > 5000) {
+            lastLook = GetTickCount();
+            vision_log("input from a device VISION did not know (%p): looking at the devices again", in.header.hDevice);
+            find_hardware();
+            load_setup();
+            seat = seat_of_device(in.header.hDevice);
+        }
+    }
     if (seat < 0 || !g_live[seat]) return; /* not started, switched off or unknown: leave things as they are */
     if (seat != g_active) {
+        for (int i = 0; i < g_deviceCount; i++)
+            for (int h = 0; h < g_devices[i].handleCount; h++)
+                if (g_devices[i].handles[h] == in.header.hDevice)
+                    vision_log("%ls used: workplace %d is working now", g_devices[i].name, seat + 1);
         g_active = seat;
         InvalidateRect(g_status, NULL, FALSE);
     }
@@ -785,6 +805,15 @@ int run_keep_apart(HINSTANCE inst, BOOL test, BOOL automatic)
     ShowWindow(g_status, automatic ? SW_SHOWMINNOACTIVE : SW_SHOWNORMAL);
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     start_desktops();
+    vision_log("keeping workplaces apart (VISION %s), %d screen(s), %d keyboard/mouse device(s)", VISION_VERSION_LOG,
+               g_screenCount, g_deviceCount);
+    for (int i = 0; i < g_screenCount; i++)
+        vision_log("  screen %d: %ls %ls at %ld,%ld %ldx%ld -> workplace %d%s", i + 1, g_screens[i].name, g_screens[i].connector,
+                   g_screens[i].area.left, g_screens[i].area.top, g_screens[i].area.right - g_screens[i].area.left,
+                   g_screens[i].area.bottom - g_screens[i].area.top, g_screens[i].seat + 1, g_live[g_screens[i].seat >= 0 ? g_screens[i].seat : 0] ? "" : " (not running)");
+    for (int i = 0; i < g_deviceCount; i++)
+        vision_log("  device \"%ls\" (%ls, %d part(s)) -> workplace %d", g_devices[i].name, kind_name(g_devices[i].kinds),
+                   g_devices[i].handleCount, g_devices[i].seat + 1);
     if (!test) {
         update_check(g_status);                       /* updates by itself, see WM_UPDATE_FOUND */
         SetTimer(g_status, 2, 6 * 60 * 60 * 1000, NULL);

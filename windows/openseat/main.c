@@ -17,6 +17,7 @@
 #include <commctrl.h>
 #include <shellapi.h>
 #include <dbt.h>
+#include <shlobj.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -25,7 +26,7 @@ int run_controller(HINSTANCE inst, BOOL test, BOOL automatic);
 int run_agent(HINSTANCE inst, BOOL test);
 int run_keep_apart(HINSTANCE inst, BOOL test, BOOL automatic);
 
-enum { ID_ADD = 101, ID_REMOVE, /* not 1 or 2: Enter and Esc send IDOK (1) and IDCANCEL (2) */ ID_FIND, ID_REFRESH, ID_SAVE, ID_START, ID_SHARING, ID_AUTO, ID_SETUPS, ID_UPDATE, ID_AUTOUPDATE, ID_MENU_SEAT = 1000, ID_MENU_NONE = 1099 };
+enum { ID_ADD = 101, ID_REMOVE, /* not 1 or 2: Enter and Esc send IDOK (1) and IDCANCEL (2) */ ID_FIND, ID_REFRESH, ID_SAVE, ID_START, ID_SHARING, ID_AUTO, ID_SETUPS, ID_UPDATE, ID_AUTOUPDATE, ID_REPORT, ID_MENU_SEAT = 1000, ID_MENU_NONE = 1099 };
 enum { HIT_NONE, HIT_SCREEN, HIT_DEVICE, HIT_SEAT, HIT_IDLE, HIT_SEAT_START, HIT_UPDATE };
 
 static const COLORREF SEAT_COLORS[MAX_SEATS] = {
@@ -46,7 +47,7 @@ static const COLORREF SEAT_COLORS[MAX_SEATS] = {
 
 static BOOL g_dirty, g_finding;
 static int g_dpi = 96;
-static HWND g_wnd, g_btnAdd, g_btnRemove, g_btnFind, g_btnRefresh, g_btnSave, g_btnStart, g_btnSharing, g_btnAuto, g_btnSetups, g_btnUpdate, g_chkAutoUpdate;
+static HWND g_wnd, g_btnAdd, g_btnRemove, g_btnFind, g_btnRefresh, g_btnSave, g_btnStart, g_btnSharing, g_btnAuto, g_btnSetups, g_btnUpdate, g_chkAutoUpdate, g_btnReport;
 /* Starting workplaces one by one. */
 static RECT g_startPill[MAX_SEATS];
 static DWORD g_startAt[MAX_SEATS];          /* when Start was pressed, to tell "Starting" from "Error" */
@@ -193,7 +194,8 @@ static void layout(void)
     SetRect(&g_rcSeats, rc.right - margin - sideW, top, rc.right - margin, bottom);
 
     int by = rc.bottom - barH + S(14), bh = S(32);
-    MoveWindow(g_btnAuto, rc.right - margin - S(200), S(20), S(200), S(38), TRUE);
+    MoveWindow(g_btnAuto, rc.right - margin - S(200), S(8), S(200), S(36), TRUE);
+    MoveWindow(g_btnReport, rc.right - margin - S(200), S(48), S(200), S(24), TRUE);
     MoveWindow(g_btnUpdate, rc.right - margin - S(200) - S(10) - S(190), S(8), S(190), S(36), TRUE);
     MoveWindow(g_chkAutoUpdate, rc.right - margin - S(200) - S(10) - S(190), S(48), S(190), S(22), TRUE);
     MoveWindow(g_btnSetups, rc.right - margin - S(132), top - S(2), S(132), S(28), TRUE);
@@ -1505,6 +1507,125 @@ static void update_button(void)
     EnableWindow(g_btnUpdate, !g_demo && g_update != UP_DOWNLOADING && g_update != UP_INSTALLING && !g_checkingByHand);
 }
 
+/* ---- problem report: everything VISION sees, in one text file ------------ */
+
+static void report_file(FILE *f, const WCHAR *title, const WCHAR *name, BOOL tailOnly)
+{
+    WCHAR path[MAX_PATH];
+    setup_file(name, path, MAX_PATH);
+    fwprintf(f, L"\n==== %ls (%ls) ====\n", title, name);
+    HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE) { fwprintf(f, L"(not there)\n"); return; }
+    DWORD size = GetFileSize(h, NULL), got = 0;
+    if (size > 300 * 1024) size = 300 * 1024;
+    BYTE *buf = malloc(size + 2);
+    if (buf && ReadFile(h, buf, size, &got, NULL)) {
+        WCHAR *text = NULL;
+        if (got >= 2 && buf[0] == 0xFF && buf[1] == 0xFE) { /* UTF-16 */
+            text = calloc(got / 2 + 1, sizeof(WCHAR));
+            if (text) memcpy(text, buf + 2, got - 2);
+        } else {
+            int n = MultiByteToWideChar(CP_ACP, 0, (char *)buf, (int)got, NULL, 0);
+            text = calloc((size_t)n + 1, sizeof(WCHAR));
+            if (text) MultiByteToWideChar(CP_ACP, 0, (char *)buf, (int)got, text, n);
+        }
+        if (text) {
+            WCHAR *start = text;
+            if (tailOnly) { /* last 300 lines */
+                int lines = 0;
+                for (WCHAR *c = text + wcslen(text); c > text; c--)
+                    if (*c == L'\n' && ++lines > 300) { start = c + 1; break; }
+            }
+            for (WCHAR *c = start; *c; c++) if (*c == L'\r') *c = L' ';
+            fwprintf(f, L"%ls\n", start);
+            free(text);
+        }
+    }
+    free(buf);
+    CloseHandle(h);
+}
+
+static void write_report(void)
+{
+    WCHAR desk[MAX_PATH], path[MAX_PATH];
+    if (FAILED(SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, desk))) setup_dir(desk, MAX_PATH);
+    _snwprintf(path, MAX_PATH, L"%ls\\VISION-report.txt", desk);
+    FILE *f = _wfopen(path, L"w, ccs=UTF-8");
+    if (!f) { MessageBoxW(g_wnd, L"The report could not be written.", L"VISION", MB_OK | MB_ICONERROR); return; }
+
+    RTL_OSVERSIONINFOW os;
+    ZeroMemory(&os, sizeof(os));
+    os.dwOSVersionInfoSize = sizeof(os);
+    LONG (WINAPI *rtlGetVersion)(PRTL_OSVERSIONINFOW) = NULL;
+    FARPROC fn = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+    memcpy(&rtlGetVersion, &fn, sizeof(fn));
+    if (rtlGetVersion) rtlGetVersion(&os);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    fwprintf(f, L"VISION problem report\nVISION %hs  |  Windows %lu.%lu build %lu (%ls)  |  %04u-%02u-%02u %02u:%02u\n",
+             VISION_VERSION, os.dwMajorVersion, os.dwMinorVersion, os.dwBuildNumber,
+             is_server_os() ? L"Server" : L"desktop edition", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute);
+
+    fwprintf(f, L"\n==== Screens VISION uses ====\n");
+    for (int i = 0; i < g_screenCount; i++) {
+        WCHAR who[NAME_CHARS];
+        seat_name(g_screens[i].seat, who, NAME_CHARS);
+        fwprintf(f, L"screen %d: \"%ls\" %ls  at %ld,%ld  %ld x %ld%ls  -> %ls\n", i + 1, g_screens[i].name,
+                 g_screens[i].connector, g_screens[i].area.left, g_screens[i].area.top,
+                 g_screens[i].area.right - g_screens[i].area.left, g_screens[i].area.bottom - g_screens[i].area.top,
+                 g_screens[i].primary ? L" (main)" : L"", who);
+    }
+    for (int i = 0; i < g_idleCount; i++)
+        fwprintf(f, L"connected but not in use: \"%ls\" %ls%ls\n", g_idle[i].name, g_idle[i].connector,
+                 g_idle[i].mirrored ? L" (shows a copy of another screen)" : L"");
+
+    fwprintf(f, L"\n==== Every display output Windows reports ====\n");
+    UINT32 paths = 0, modes = 0;
+    if (GetDisplayConfigBufferSizes(QDC_ALL_PATHS, &paths, &modes) == ERROR_SUCCESS && paths) {
+        DISPLAYCONFIG_PATH_INFO *pi = calloc(paths, sizeof(*pi));
+        DISPLAYCONFIG_MODE_INFO *mi = calloc(modes ? modes : 1, sizeof(*mi));
+        if (pi && mi && QueryDisplayConfig(QDC_ALL_PATHS, &paths, pi, &modes, mi, NULL) == ERROR_SUCCESS) {
+            for (UINT32 i = 0; i < paths; i++) {
+                if (!pi[i].targetInfo.targetAvailable) continue;
+                DISPLAYCONFIG_TARGET_DEVICE_NAME dst;
+                ZeroMemory(&dst, sizeof(dst));
+                dst.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
+                dst.header.size = sizeof(dst);
+                dst.header.adapterId = pi[i].targetInfo.adapterId;
+                dst.header.id = pi[i].targetInfo.id;
+                DisplayConfigGetDeviceInfo(&dst.header);
+                fwprintf(f, L"output %lu: \"%ls\"  connection type %d  %ls\n", pi[i].targetInfo.id, dst.monitorFriendlyDeviceName,
+                         (int)dst.outputTechnology, (pi[i].flags & DISPLAYCONFIG_PATH_ACTIVE) ? L"in use" : L"not in use");
+            }
+        }
+        free(pi);
+        free(mi);
+    }
+
+    fwprintf(f, L"\n==== Keyboards and mice ====\n");
+    for (int i = 0; i < g_deviceCount; i++) {
+        WCHAR who[NAME_CHARS];
+        seat_name(g_devices[i].seat, who, NAME_CHARS);
+        fwprintf(f, L"\"%ls\" (%ls, %d part(s)) -> %ls\n   id: %ls\n   hardware: %ls\n", g_devices[i].name,
+                 kind_name(g_devices[i].kinds), g_devices[i].handleCount, who, g_devices[i].key, g_devices[i].hwids);
+    }
+
+    report_file(f, L"Saved setup", L"setup.ini", FALSE);
+    report_file(f, L"Started workplaces", L"running.ini", FALSE);
+    report_file(f, L"Workplace status", L"status.ini", FALSE);
+    report_file(f, L"What VISION did (last 300 lines)", L"vision.log", TRUE);
+    fclose(f);
+
+    ShellExecuteW(g_wnd, L"open", L"notepad.exe", path, NULL, SW_SHOWNORMAL);
+    MessageBoxW(g_wnd,
+                L"The report is on your Desktop as VISION-report.txt and is open in Notepad.\n\n"
+                L"Tip: first show the problem (use the keyboards and mice, open a program on each screen), then press "
+                L"Create a problem report, so it is in the report.\n\n"
+                L"Press Ctrl+A, then Ctrl+C in Notepad, and paste it in the chat. It contains no passwords and no files.",
+                L"VISION problem report", MB_OK | MB_ICONINFORMATION);
+    set_status(L"Problem report saved on your Desktop: VISION-report.txt");
+}
+
 static HFONT make_font(int points, int weight)
 {
     LOGFONTW lf = { 0 };
@@ -1540,6 +1661,8 @@ static LRESULT CALLBACK wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
         g_btnFind = make_button(L"Find a device", ID_FIND, FALSE);
         g_btnAuto = make_button(L"Automatic setup", ID_AUTO, FALSE);
         g_btnUpdate = make_button(L"Check for updates", ID_UPDATE, FALSE);
+        g_btnReport = make_button(L"Create a problem report", ID_REPORT, FALSE);
+        SendMessageW(g_btnReport, WM_SETFONT, (WPARAM)g_fSmall, TRUE);
         g_chkAutoUpdate = CreateWindowW(L"BUTTON", L"Update automatically", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX,
                                         0, 0, 10, 10, wnd, (HMENU)(INT_PTR)ID_AUTOUPDATE, GetModuleHandleW(NULL), NULL);
         SendMessageW(g_chkAutoUpdate, WM_SETFONT, (WPARAM)g_fSmall, TRUE);
@@ -1730,6 +1853,9 @@ static LRESULT CALLBACK wnd_proc(HWND wnd, UINT msg, WPARAM wp, LPARAM lp)
             set_status(on ? L"Updates will install by themselves." : L"Updates wait until you click Update.");
             return 0;
         }
+        case ID_REPORT:
+            write_report();
+            return 0;
         case ID_UPDATE:
             if (g_update == UP_FOUND || g_update == UP_FAILED) { start_update(); update_button(); }
             else if (g_update == UP_NONE) { g_checkingByHand = TRUE; update_button(); update_check(wnd); }
