@@ -1965,7 +1965,6 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE prev, PWSTR cmd, int show)
 {
     (void)prev;
     BOOL test = cmd && wcsstr(cmd, L"--test") != NULL;
-    if (cmd && wcsstr(cmd, L"--relaunch")) return update_relaunch(cmd);
     if (cmd && wcsstr(cmd, L"--agent")) return run_agent(inst, test);
     if (cmd && wcsstr(cmd, L"--start")) return run_controller(inst, test, wcsstr(cmd, L"--auto") != NULL);
     if (cmd && wcsstr(cmd, L"--keep-apart")) return run_keep_apart(inst, test, wcsstr(cmd, L"--auto") != NULL);

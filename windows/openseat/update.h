@@ -21,6 +21,5 @@ void update_download(HWND notify);        /* posts WM_UPDATE_PROGRESS, then READ
 BOOL update_run(const WCHAR *setup, const WCHAR *reopenArgs);
 BOOL update_auto(void);
 void update_set_auto(BOOL on);
-int update_relaunch(const WCHAR *args);
 int compare_versions(const char *a, const char *b);
 #endif

@@ -210,8 +210,14 @@ static DWORD WINAPI install_thread(LPVOID unused)
         PostMessageW(g_notify, WM_UPDATE_FAILED, (WPARAM)why, 0);
         return 0;
     }
-    GetTempPathW(MAX_PATH, temp);
-    _snwprintf(target, MAX_PATH, L"%lsVISION-Setup-%hs.exe", temp, g_found.version);
+    /* VISION's own folder, not the Temp folder */
+    WCHAR local[MAX_PATH];
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH)) GetTempPathW(MAX_PATH, local);
+    _snwprintf(temp, MAX_PATH, L"%ls\\VISION", local);
+    CreateDirectoryW(temp, NULL);
+    wcscat(temp, L"\\Updates");
+    CreateDirectoryW(temp, NULL);
+    _snwprintf(target, MAX_PATH, L"%ls\\VISION-Setup-%hs.exe", temp, g_found.version);
     HANDLE f = CreateFileW(target, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     DWORD written = 0;
     BOOL ok = f != INVALID_HANDLE_VALUE && WriteFile(f, data, size, &written, NULL) && written == size;
@@ -235,74 +241,19 @@ void update_download(HWND notify)
     if (t) CloseHandle(t);
 }
 
-/* Run the checked setup silently.  A copy of VISION in the temp folder waits
- * for the setup to finish and then opens the new VISION, as the normal user. */
+/* Run the checked setup silently.  When it has finished, the setup opens VISION
+ * again itself (the setup window, or just the running workplaces). */
 BOOL update_run(const WCHAR *setup, const WCHAR *reopenArgs)
 {
     SHELLEXECUTEINFOW info;
     ZeroMemory(&info, sizeof(info));
     info.cbSize = sizeof(info);
-    info.fMask = SEE_MASK_NOCLOSEPROCESS;
     info.hwnd = g_notify;
     info.lpVerb = L"open"; /* the setup asks Windows for administrator permission itself */
     info.lpFile = setup;
-    info.lpParameters = L"/S";
+    info.lpParameters = reopenArgs && reopenArgs[0] ? L"/S /OPENWP" : L"/S /OPENUI";
     info.nShow = SW_SHOWNORMAL;
-    if (!ShellExecuteExW(&info)) return FALSE;
-    DWORD pid = info.hProcess ? GetProcessId(info.hProcess) : 0;
-    if (info.hProcess) CloseHandle(info.hProcess);
-
-    WCHAR self[MAX_PATH], helper[MAX_PATH], temp[MAX_PATH], cmd[MAX_PATH * 2 + 64];
-    GetModuleFileNameW(NULL, self, MAX_PATH);
-    GetTempPathW(MAX_PATH, temp);
-    _snwprintf(helper, MAX_PATH, L"%lsVISION-restart.exe", temp); /* not "VISION.exe": the setup closes those */
-    if (!pid || !CopyFileW(self, helper, FALSE)) return TRUE;  /* updated anyway; open VISION by hand */
-    _snwprintf(cmd, MAX_PATH * 2 + 64, L"\"%ls\" --relaunch %lu \"%ls\"%ls%ls", helper, pid, self,
-               reopenArgs && reopenArgs[0] ? L" " : L"", reopenArgs ? reopenArgs : L"");
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    ZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    if (CreateProcessW(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
-    return TRUE;
-}
-
-/* "--relaunch <setup pid> <path to VISION.exe>": wait for the setup, then open VISION. */
-int update_relaunch(const WCHAR *args)
-{
-    WCHAR path[MAX_PATH] = L"";
-    unsigned long pid = 0;
-    const WCHAR *p = wcsstr(args, L"--relaunch");
-    if (!p) return 1;
-    p += 10;
-    pid = wcstoul(p, (WCHAR **)&p, 10);
-    const WCHAR *q = wcschr(p, L'"');
-    if (q) {
-        const WCHAR *end = wcschr(q + 1, L'"');
-        if (end && (size_t)(end - q - 1) < MAX_PATH) { memcpy(path, q + 1, (end - q - 1) * sizeof(WCHAR)); path[end - q - 1] = 0; }
-    }
-    if (!path[0]) return 1;
-    HANDLE setup = pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : NULL;
-    if (setup) { WaitForSingleObject(setup, 10 * 60 * 1000); CloseHandle(setup); }
-    Sleep(800);
-    STARTUPINFOW si;
-    PROCESS_INFORMATION pi;
-    WCHAR cmd[MAX_PATH + 80];
-    ZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    /* anything after the path (e.g. --keep-apart --auto) is passed on */
-    const WCHAR *extra = q ? wcschr(q + 1, L'"') : NULL;
-    extra = extra ? extra + 1 : L"";
-    while (*extra == L' ') extra++;
-    if (wcslen(extra) > 60) extra = L"";
-    _snwprintf(cmd, MAX_PATH + 80, L"\"%ls\"%ls%ls", path, extra[0] ? L" " : L"", extra);
-    if (!CreateProcessW(path, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return 1;
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    return 0;
+    return ShellExecuteExW(&info);
 }
 
 /* "Update automatically" (on unless switched off). */

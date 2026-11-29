@@ -2,6 +2,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
 
 !define APP "VISION"
 !ifndef VERSION
@@ -21,6 +22,8 @@ BrandingText "VISION ${VERSION}"
 
 VIProductVersion "${VERSION4}"
 VIAddVersionKey "ProductName" "VISION"
+VIAddVersionKey "CompanyName" "VISION"
+VIAddVersionKey "Comments" "Open source multiseat tool: https://github.com/saadcr224-design/os-aster"
 VIAddVersionKey "FileDescription" "VISION Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
@@ -61,6 +64,22 @@ Function OpenVision
   Exec '"$WINDIR\explorer.exe" "$INSTDIR\VISION.exe"'
 FunctionEnd
 
+; After an update started by VISION ("/S /OPENUI" or "/S /OPENWP"), open it
+; again through Explorer, so it runs as the normal user, not as administrator.
+Function .onInstSuccess
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/OPENWP" $R1
+  IfErrors +3
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\VISION workplaces.lnk"'
+    Goto done
+  ClearErrors
+  ${GetOptions} $R0 "/OPENUI" $R1
+  IfErrors done
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\VISION.exe"'
+  done:
+FunctionEnd
+
 Function .onInit
   ${IfNot} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "VISION needs a 64-bit version of Windows."
@@ -77,6 +96,7 @@ Section "VISION" SecMain
   File "VISION.exe"
   File /oname=LICENSE.txt "..\..\LICENSE"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  CreateShortcut "$INSTDIR\VISION workplaces.lnk" "$INSTDIR\VISION.exe" "--keep-apart --auto"
 
   CreateDirectory "$SMPROGRAMS\VISION"
   CreateShortcut "$SMPROGRAMS\VISION\VISION.lnk" "$INSTDIR\VISION.exe"
@@ -115,6 +135,7 @@ Section "Uninstall"
   Delete "$INSTDIR\interception.dll"
   Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\Uninstall.exe"
+  Delete "$INSTDIR\VISION workplaces.lnk"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\VISION\VISION.lnk"
   Delete "$SMPROGRAMS\VISION\Uninstall VISION.lnk"

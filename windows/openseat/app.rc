@@ -14,7 +14,10 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
+      VALUE "CompanyName", "VISION"
       VALUE "FileDescription", "VISION - several workplaces on one PC"
+      VALUE "InternalName", "VISION"
+      VALUE "Comments", "Open source multiseat tool: https://github.com/saadcr224-design/os-aster"
       VALUE "ProductName", "VISION"
       VALUE "FileVersion", VISION_VERSION
       VALUE "ProductVersion", VISION_VERSION

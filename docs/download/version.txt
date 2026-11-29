@@ -1,4 +1,4 @@
-version=1.1.6
+version=1.1.7
 file=VISION-Setup.exe
-sha256=d590604c524d10e965f02327c2cf1a738a248edcec3bdb9ddf095e00ab1b65fe
-notes=New Create a problem report button; devices plugged in later are picked up.
+sha256=f837aa77b295d16e3875446a026aa1995c4f9ebd36803ad92f89be4bd50b5585
+notes=Fewer antivirus false alarms.

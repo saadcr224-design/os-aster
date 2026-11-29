@@ -19,6 +19,7 @@
 #include "common.h"
 
 #include <wtsapi32.h>
+#include <shellapi.h>
 #include <lm.h>
 #include <wincred.h>
 #include <sddl.h>
@@ -660,8 +661,6 @@ static BOOL ensure_account(int seat, WCHAR *problem, size_t chars)
         goto failed;
     }
     SecureZeroMemory(password, sizeof(password));
-    /* Keep these accounts off the Windows sign-in screen. */
-    set_dword(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon\\SpecialAccounts\\UserList", name, 0);
     goto group;
 
 failed:
@@ -770,36 +769,6 @@ static void apply_folder_sharing(void)
     }
 }
 
-static BOOL install_interception(void)
-{
-    WCHAR cmd[2048], sys[MAX_PATH];
-    GetSystemDirectoryW(sys, MAX_PATH);
-    _snwprintf(cmd, 2048,
-               L"\"%ls\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -ExecutionPolicy Bypass -Command \""
-               L"$ErrorActionPreference='Stop';"
-               L"[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12;"
-               L"$z=Join-Path $env:TEMP 'openseat-interception.zip';$d=Join-Path $env:TEMP 'openseat-interception';"
-               L"Invoke-WebRequest -UseBasicParsing '%ls' -OutFile $z;"
-               L"Expand-Archive -Force $z $d;"
-               L"$i=(Get-ChildItem $d -Recurse -Filter install-interception.exe | Select-Object -First 1).FullName;"
-               L"$l=(Get-ChildItem $d -Recurse -Filter interception.dll | Where-Object { $_.Directory.Name -eq 'x64' } | Select-Object -First 1).FullName;"
-               L"New-Item -ItemType Directory -Force '%ls' | Out-Null;"
-               L"Copy-Item -Force $l '%ls';"
-               L"$p=Start-Process -FilePath $i -ArgumentList '/install' -Wait -PassThru -NoNewWindow;"
-               L"exit $p.ExitCode\"",
-               sys, INTERCEPTION_URL, g_installDir, g_installDir);
-    STARTUPINFOW si;
-    ZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi;
-    if (!CreateProcessW(NULL, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return FALSE;
-    WaitForSingleObject(pi.hProcess, 5 * 60 * 1000);
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
-    return code == 0;
-}
 
 /* ---- status window ---------------------------------------------------------- */
 
@@ -1036,21 +1005,16 @@ int run_controller(HINSTANCE inst, BOOL test, BOOL automatic)
 
     if (!load_interception(g_installDir) && !load_interception(g_exeDir)) {
         if (test) { say(L"Test mode: interception.dll is missing next to VISION.exe.", MB_ICONERROR); return 1; }
+        /* Installed by the person from its own site, not downloaded and run by VISION. */
         if (MessageBoxW(NULL,
                         L"VISION needs the free Interception input driver to tell keyboards and mice apart.\n\n"
-                        L"Download and install it now from github.com/oblitum/Interception? "
-                        L"(Free for non-commercial use. The PC must restart afterwards.)",
-                        L"VISION", MB_YESNO | MB_ICONQUESTION) != IDYES)
-            return 1;
-        if (!install_interception()) {
-            say(L"The Interception driver could not be installed automatically.\n\n"
-                L"Install it by hand: download Interception.zip from github.com/oblitum/Interception/releases, run "
-                L"\"install-interception.exe /install\" as administrator, copy library\\x64\\interception.dll to "
-                L"C:\\Program Files\\VISION, then restart the PC.", MB_ICONERROR);
-            return 1;
-        }
-        say(L"The input driver is installed. Restart the PC, then press Start in VISION again.", MB_ICONINFORMATION);
-        return 0;
+                        L"Open its download page now?\n\n"
+                        L"There: download Interception.zip, run \"install-interception.exe /install\" as administrator, "
+                        L"copy library\\x64\\interception.dll to C:\\Program Files\\VISION, then restart the PC. "
+                        L"(Free for non-commercial use.)",
+                        L"VISION", MB_YESNO | MB_ICONQUESTION) == IDYES)
+            ShellExecuteW(NULL, L"open", L"https://github.com/oblitum/Interception/releases", NULL, NULL, SW_SHOWNORMAL);
+        return 1;
     }
     g_ctx = ic.create();
     if (!g_ctx) {
